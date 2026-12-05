@@ -517,10 +517,27 @@ def main() -> None:
     p.add_argument("--verify-log", action="store_true",
                    help="verifica la cadena tamper-evident de la BD (¿alguien "
                         "editó/borró eventos?) y sale. Código de salida 0=intacta.")
+    p.add_argument("--explain", action="store_true",
+                   help="explica en lenguaje natural (español) las alertas "
+                        "recientes del event store usando un LLM LOCAL (Ollama). "
+                        "Opcional y offline: si no hay Ollama, degrada a un "
+                        "resumen local. Solo lectura; sale al terminar.")
+    p.add_argument("--explain-limit", type=int, default=10,
+                   help="cuántas alertas recientes explicar con --explain")
+    p.add_argument("--explain-model", default=None,
+                   help="modelo Ollama para --explain (si no, el de centinel.toml "
+                        "o 'llama3.2')")
+    p.add_argument("--explain-url", default=None,
+                   help="URL del Ollama local para --explain (por defecto "
+                        "http://localhost:11434; solo loopback salvo config)")
     args = p.parse_args()
     if args.simulate and args.respond_live:
         p.error("--respond-live no se permite con --simulate "
                 "(evita bloquear IPs reales con tráfico ficticio)")
+    if args.explain_limit < 1:
+        # Un LIMIT negativo en SQLite significa «sin límite»: pediría TODO el
+        # store y lo mandaría entero al LLM. Lo cortamos aquí.
+        p.error("--explain-limit debe ser >= 1")
     if args.recon:
         # Modo recon: TUI interactiva independiente del pipeline async del IDS.
         from .recon.__main__ import main as recon_main
@@ -541,6 +558,30 @@ def main() -> None:
         ok, text = verify_log(safe_path(args.db))
         print(text)
         sys.exit(0 if ok else 2)
+
+    if args.explain:
+        from .ai.cli import explain_report
+        from .ai.explainer import is_local_url
+        from .config import load_config
+        cfg = load_config()
+        # No tragar en silencio problemas del [ia] (clave mal escrita, booleano
+        # como cadena, Python 3.10 sin tomllib): se verían como «usa el modelo
+        # por defecto sin explicar por qué». Igual que hace desktop.py.
+        for e in cfg.errors:
+            print(f"[config] {e}", file=sys.stderr)
+        model = args.explain_model or cfg.explain_model
+        url = args.explain_url or cfg.explain_url
+        # Un centinel.toml en el CWD (que otro usuario puede haber dejado) puede
+        # activar allow_remote y una URL externa. Si vamos a sacar datos del
+        # store fuera de la máquina, que se vea de dónde salió el ajuste.
+        if cfg.explain_allow_remote and not is_local_url(url):
+            print(f"[privacidad] --explain enviará datos del store a una URL NO "
+                  f"local ({url}), habilitado por la config en "
+                  f"{cfg.path or 'valores por defecto'}.", file=sys.stderr)
+        print(explain_report(safe_path(args.db), model=model, url=url,
+                             allow_remote=cfg.explain_allow_remote,
+                             limit=args.explain_limit))
+        sys.exit(0)
 
     if args.watchdog:
         from .watchdog import run as watchdog_run
