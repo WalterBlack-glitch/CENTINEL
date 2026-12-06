@@ -15,8 +15,11 @@ Estado: app de escritorio tkinter (0 deps) + `procwatch` (detección de suplanta
    **Límite conocido:** no cubre los vectores exóticos (suscripciones WMI, COM hijacking, IFEO, AppInit_DLLs); están documentados, no silenciados.
 4b. ✅ **Inyección de DLL / side-loading (Windows).** [HECHO 2026-09-01] `injectwatch` (compañero Windows de `hijackwatch`): mira las DLLs cargadas por cada proceso accesible. Dos huellas "invisibles" (no dejan .exe sospechoso): (a) DLL de sistema (`ntdll`, `version`, `kernel32`…) cargada FUERA de System32/SysWOW64/WinSxS = search-order hijacking (T1574.001/002) → CRITICAL; (b) DLL sin firma de confianza desde carpeta escribible = reflective/inyección desde disco → HIGH, y CRITICAL si el anfitrión está firmado por editor de confianza. Clasificador puro `classify_modules` + I/O PowerShell (`enumerate_module_candidates`, firma solo candidatos). Integrado en la ventana `desktop.py`. Respeta `CENTINEL_PROCWATCH_ALLOW`. 8 tests. **Límite honesto:** los procesos protegidos (lsass, PPL) no exponen su lista de módulos sin driver de kernel; ese flanco lo cubre procwatch por padre anómalo.
 
+14. **Living-off-the-land en procesos vivos.** `winpersist` ya tiene los patrones de línea de comando (`-enc`, `iex`, `certutil -urlcache`, `mshta http…`, squiblydoo, pipe a intérprete) pero solo los aplica a **arranques**. Aplicarlos a los procesos **en ejecución** pilla el ataque mientras corre, no al día siguiente, y es casi todo reuso: el clasificador puro ya está probado, solo cambia de dónde vienen las líneas de comando. Cuidado de diseño: en arranques los patrones *débiles* (ventana oculta, `-nop`) no deciden solos y en tareas programadas ni cuentan; en procesos vivos hay que recalibrar el umbral o el ruido se come el veredicto. Sin ojos humanos: 100% testeable.
+15. **Vectores exóticos de persistencia.** Cerrar el *límite conocido* de #5: suscripciones **WMI** (`__EventFilter`/`__EventConsumer`/`__FilterToConsumerBinding`), **COM hijacking** (CLSID en HKCU que tapa a HKLM), **IFEO** (`Image File Execution Options`, el `Debugger` que secuestra un .exe legítimo) y **AppInit_DLLs**. Son los escondites a los que se muda el malware serio cuando `Run`/`Startup` ya están vigilados. Lectura read-only de registro/WMI, mismo patrón clasificador-puro / I-O-separado, testeable sin ojos delante.
+
 ### Producto — que se sienta terminado
-6. **Icono en bandeja + escaneo en segundo plano** con notificación toast si aparece algo CRITICAL (en vez de tener la ventana abierta).
+6. **Icono en bandeja + escaneo en segundo plano** con notificación toast si aparece algo CRITICAL (en vez de tener la ventana abierta). Se puede hacer sin romper el 0-deps con `ctypes` (`Shell_NotifyIconW` + ventana oculta para el mensaje del icono); `pystray`/`win10toast` serían una dependencia y están descartados. El config ya trae `auto_seconds` y la ventana ya reescanea sola. **Bloqueo real:** un icono y una notificación no se pueden verificar con tests — necesita que un humano mire la pantalla.
 7. ✅ **Exportar informe.** [HECHO 2026-10-08] `storage/export`: JSON (fiel, no pierde nada), CSV y HTML autocontenido con tema claro/oscuro, nombre con fecha (`centinel-2026-10-08_223319.html`). Dos cuidados que un informe de seguridad necesita porque su contenido lo escribe en parte el atacante: todo valor pasa por `html.escape` (un proceso llamado `<img onerror=…>` convertiría el informe en el segundo vector del ataque) y los campos que empiezan por `=`/`+`/`-`/`@` se neutralizan contra *CSV injection* en Excel. 46 tests.
 8. ✅ **Historial / diff entre escaneos.** [HECHO 2026-10-08] `snapshots`: cada escaneo deja un retrato y se compara con el anterior → nuevos / agravados / resueltos / sin cambio, con la frase de cabecera («Desde el escaneo anterior: 1 nuevo [CRITICAL]»). El historial es **JSONL firmado con HMAC**: si fuera editable, un atacante podría colar su implante en el retrato de ayer para que hoy saliera como «ya conocido» y se perdiera entre el ruido. La identidad de un hallazgo es `tipo|nombre|ruta`, **nunca el PID**, que cambia en cada reinicio y haría que todo pareciese nuevo siempre. 48 tests.
 9. **Empaquetado**: `.exe` con PyInstaller (que arranque sin Python instalado) y, a futuro, firma de código propia para no auto-alertar.
@@ -47,8 +50,8 @@ Estado: app de escritorio tkinter (0 deps) + `procwatch` (detección de suplanta
    que el modelo no debe obedecer; degrada a un resumen-plantilla local si no hay
    Ollama. Se expone con `centinel --explain` (apagado por defecto). Modelo/URL
    configurables en `[ia]` de `centinel.toml`. 23 tests.
-2. **Triaje / reducción de falsos positivos.** El LLM prioriza y agrupa: "3 de estas 5 alertas son la misma app portable legítima; céntrate en la primera".
-3. **Consulta en lenguaje natural** sobre los eventos: "¿qué proceso nuevo apareció y toca la red?" en vez de leer tablas.
+2. **Triaje / reducción de falsos positivos.** El LLM prioriza y agrupa: "3 de estas 5 alertas son la misma app portable legítima; céntrate en la primera". Reusa `centinel/ai/` y `build_batch_prompt`, que ya existe. Diseño obligado: el **agrupado** debe decidirlo código puro (misma ruta/hash/clave natural), no el modelo; el LLM solo redacta el titular. Si el agrupado lo decide el modelo, una alucinación esconde una alerta real — y esconder alertas es el peor fallo posible en un IDS.
+3. **Consulta en lenguaje natural** sobre los eventos: "¿qué proceso nuevo apareció y toca la red?" en vez de leer tablas. Riesgo a cerrar antes de escribir una línea: **nunca** dejar que el modelo genere SQL contra el store. Traducir a un conjunto cerrado de filtros ya existentes (`recent()`, severidad, tipo, rango de fechas) y validar en código; el store es la única copia firmada de la evidencia.
 4. **Sugerencia de reglas.** A partir de un binario sospechoso, el LLM propone una regla YARA-like o un patrón de línea de comando que luego un humano revisa antes de activar (nunca auto-aplicar).
 
 ### Principio rector
@@ -61,20 +64,32 @@ Firma Authenticode (#1) → linaje (#2) → ruta canónica (#3) → historial/di
 
 ---
 
-## Estado a 2026-10-08
+## Estado a 2026-12-05
 
-**Hecho:** #1, #2, #3, #4, #4b, #5, #7, #8, #10, #11, #12, #13. Suite: **686 tests**
-(333 antes de esta tanda), 8 s, sin tocar el sistema ni la red.
+**Hecho:** #1, #2, #3, #4, #4b, #5, #7, #8, #10, #11, #12, #13, **IA #1** y el
+**puente RECON → event store** (pendiente 3 de `RECON.md`). Suite: **753 tests**
++ 1 skip, ~7 s, sin tocar el sistema ni la red. `main` al día: los dos trabajos
+de la tanda de nube están mergeados (`45c8f72`, `0b8f06e`) con sus hallazgos de
+ultra-review corregidos.
 
-**Pendiente, por orden de valor:**
-- **#6 Bandeja + escaneo en segundo plano con toast.** El config ya trae
-  `auto_seconds` y la ventana ya reescanea sola; falta el icono en la bandeja y
-  la notificación nativa. No se hizo aquí porque no hay forma de verificarlo sin
-  ojos humanos delante.
-- **#9 Empaquetado `.exe` con PyInstaller.** Requiere ejecutar el empaquetador y
-  probar el binario a mano.
-- **Vectores de persistencia exóticos** (WMI, COM hijacking, IFEO, AppInit_DLLs),
-  el límite conocido de #5.
-- **Living-off-the-land en procesos vivos**: `winpersist` ya tiene los patrones
-  de línea de comando; aplicarlos a procesos en ejecución (no solo a arranques)
-  es la extensión natural.
+**Pendiente, por orden de valor.** El criterio del orden es doble: cuánto sube la
+**detección** y si se puede **verificar con tests** — lo que exige un humano
+mirando la pantalla va al final, no porque valga menos sino porque se bloquea.
+
+| # | Qué | Por qué está ahí | Verificable solo con tests |
+|---|-----|------------------|---------------------------|
+| **14** | LOTL en procesos vivos | Máxima detección por esfuerzo: el clasificador ya existe y probado, solo cambia la fuente de las líneas de comando. Pilla el ataque mientras corre. | ✅ |
+| **15** | Vectores exóticos de persistencia (WMI, COM, IFEO, AppInit_DLLs) | Cierra el único límite que #5 admite por escrito. Es donde se esconde el malware que ya sabe que miras `Run`. | ✅ |
+| **IA #2** | Triaje / agrupado de falsos positivos | Hace usable el volumen de alertas. Reusa `ai/` recién mergeado. Ojo: agrupa el **código**, redacta el modelo. | ✅ |
+| **IA #3** | Consulta en lenguaje natural del store | Valor de producto. Nunca SQL generado por el modelo: traducir a filtros cerrados. | ✅ |
+| **IA #4** | Sugerencia de reglas (YARA-like / patrón de comando) | Solo tiene sentido después de #14: las reglas que sugiera deben poder aplicarse a algo. Nunca auto-aplicar. | ✅ |
+| **RECON 1** | Wordlists SecLists (empaquetar/autodetectar) | Desbloquea el ffuf de verdad; hoy depende de lo que haya en el host. | parcial |
+| **RECON 2** | Exponer en el TUI el diff entre sesiones y el prompt de `.pcap` | La lógica pura ya está (`diff.diff_findings`, `capture(pcap=…)`); falta el menú. | ❌ (TUI) |
+| **#6** | Bandeja + escaneo de fondo + toast | Es lo que haría que se sienta terminado, pero un icono no se testea. `ctypes`/`Shell_NotifyIconW` para no romper el 0-deps. | ❌ (ojos) |
+| **#9** | Empaquetado `.exe` (PyInstaller) | Para que corra sin Python instalado. PyInstaller es dependencia **de build**, no de runtime: no rompe el 0-deps del producto. A futuro, firma de código propia para no auto-alertar. | ❌ (manual) |
+
+**Deuda honesta, no silenciada:** los procesos protegidos (lsass, PPL) no
+exponen sus módulos sin driver de kernel (`injectwatch`); ese flanco lo cubre
+`procwatch` por padre anómalo y así seguirá. Y el host Windows del usuario no
+tiene nmap/ffuf/tcpdump: las corridas reales de RECON degradan ahí, hay que
+probarlas en Kali/Linux.

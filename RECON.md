@@ -51,7 +51,7 @@ herramienta falta, la función degrada con un mensaje claro (lo reporta `verify`
 ## Pendiente
 1. Empaquetar/autodetectar **wordlists** (SecLists).
 2. Exponer en el TUI lo que ya existe en lógica pura y se verifica con ojos delante: diff entre sesiones como **comando del menú** (`diff.diff_findings`) y el prompt de `.pcap` en el flujo del sniffer (`capture(pcap=…)`).
-3. Puente con el IDS: alimentar hallazgos del recon al event store como contexto.
+3. ✅ **Puente con el IDS** [HECHO 2026-12-05] `recon/bridge.py`: traductor PURO `Finding → ThreatEvent` + persistencia opt-in (`--to-store`/`--db`) que reusa el event store firmado sin duplicar la cadena HMAC. Identidad por la clave natural `tipo|puerto|proto|url|fuzz` en `enrichment["recon_key"]`, nunca un PID. Los hallazgos del recon van a `dst_ip` para **no** contaminar el ranking de atacantes del IDS (lo escaneado es tu objetivo, no tu agresor) y entran como LOW/INFO. Es timeline forense y almacenamiento, **no** correlación: hoy no hay ningún lector que cruce estos eventos con los del IDS. Los hallazgos que fallan al guardar se reintentan vía `session.stored_keys` sin duplicarse tras un reinicio.
 
 ## Seguridad
 Recon para objetivos **autorizados**. El scan sigiloso (-sS) exige root y se
