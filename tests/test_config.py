@@ -257,17 +257,21 @@ class TestAllowPaths:
         assert cfg.allow_paths == () and cfg.errors
 
     def test_el_entorno_se_suma_al_fichero(self, monkeypatch):
-        monkeypatch.setenv("CENTINEL_PROCWATCH_ALLOW", os.pathsep.join(
-            ["C:/DesdeEnv"]))
-        cfg = from_mapping({"deteccion": {"allow_paths": ["C:/DesdeToml"]}})
+        # Rutas del SO anfitrión: en Linux os.pathsep es ":" y "C:/x" se
+        # partiría en dos; el test medía eso por accidente, no la fusión.
+        env, toml = (("C:/DesdeEnv", "C:/DesdeToml") if os.name == "nt"
+                     else ("/opt/DesdeEnv", "/opt/DesdeToml"))
+        monkeypatch.setenv("CENTINEL_PROCWATCH_ALLOW", os.pathsep.join([env]))
+        cfg = from_mapping({"deteccion": {"allow_paths": [toml]}})
         assert len(cfg.allow_paths) == 2
         bajas = [p.lower() for p in cfg.allow_paths]
         assert any("desdeenv" in p for p in bajas)
         assert any("desdetoml" in p for p in bajas)
 
     def test_no_duplica_si_coinciden(self, monkeypatch):
-        monkeypatch.setenv("CENTINEL_PROCWATCH_ALLOW", "C:/Tools")
-        cfg = from_mapping({"deteccion": {"allow_paths": ["C:/Tools"]}})
+        ruta = "C:/Tools" if os.name == "nt" else "/opt/Tools"
+        monkeypatch.setenv("CENTINEL_PROCWATCH_ALLOW", ruta)
+        cfg = from_mapping({"deteccion": {"allow_paths": [ruta]}})
         assert len(cfg.allow_paths) == 1
 
     def test_sin_fichero_el_entorno_sigue_valiendo(self, monkeypatch):

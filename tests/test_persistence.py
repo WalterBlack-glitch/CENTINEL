@@ -258,8 +258,13 @@ def test_authfiles_modificacion(tmp_path, monkeypatch):
     assert int(evs[0].severity) == 4
 
 
-def test_drop_privileges_devuelve_tupla():
+def test_drop_privileges_devuelve_tupla(monkeypatch):
     from centinel.security import drop_privileges, layers_need_sustained_root
+    # Sin esto, ejecutar la suite como root suelta privilegios DE VERDAD en el
+    # proceso de pytest y rompe el resto de tests (tmp_path, ficheros, etc.).
+    for fn in ("setgroups", "setgid", "setuid", "umask"):
+        if hasattr(os, fn):
+            monkeypatch.setattr(os, fn, lambda *a, **k: None)
     ok, why = drop_privileges("nobody")
     assert isinstance(ok, bool) and isinstance(why, str)
 
