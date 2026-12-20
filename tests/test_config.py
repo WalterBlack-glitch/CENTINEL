@@ -157,6 +157,25 @@ allow_remote = true
         cfg = load_config(p)
         assert cfg.errors and "no se pudo leer" in cfg.errors[0]
 
+    def test_en_310_usa_tomli_si_no_hay_tomllib(self, monkeypatch):
+        """Python 3.10 no trae tomllib: el fichero debe leerse igual con tomli."""
+        import importlib
+        import sys
+        import types
+
+        import centinel.config as mod
+        falso = types.ModuleType("tomli")
+        falso.load = lambda f: {"deteccion": {"min_severity": "HIGH"}}
+        falso.TOMLDecodeError = ValueError
+        monkeypatch.setitem(sys.modules, "tomllib", None)   # import falla
+        monkeypatch.setitem(sys.modules, "tomli", falso)
+        try:
+            recargado = importlib.reload(mod)
+            assert recargado.tomllib is falso
+        finally:
+            monkeypatch.undo()
+            importlib.reload(mod)
+
     def test_sin_tomllib_avisa_claro(self, tmp_path, monkeypatch):
         import centinel.config as mod
         monkeypatch.setattr(mod, "tomllib", None)
