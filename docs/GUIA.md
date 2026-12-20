@@ -313,6 +313,8 @@ Todo lo que acepta `centinel` (también visible con `--help`):
 | Flag | Qué hace | Default |
 |---|---|---|
 | `--simulate` | ataques sintéticos (demo sin root ni Linux) | off |
+| `--anomaly` · `--anomaly-dir DIR` | detección de anomalías con IA (Isolation Forest); alerta, no bloquea | off · `~/.local/share/centinel/anomaly` |
+| `--anomaly-train` · `--anomaly-from-db` | reentrena el modelo (sintético o con el historial de `--db`), muestra la validación y sale | — |
 | `--sniff` · `--iface IF` | captura de paquetes (root + scapy) | off |
 | `--no-authlog` · `--authlog` · `--authlog-path RUTA` | control del colector de autenticación (journald por defecto; `--authlog` fuerza fichero) | journald |
 | `--honeypot P1,P2` · `--honeypot-host H` | puertos-trampa | off · `0.0.0.0` |

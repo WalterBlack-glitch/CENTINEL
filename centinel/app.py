@@ -13,6 +13,7 @@ import asyncio
 import argparse
 import os
 import sys
+import time
 
 from .core import EventBus
 from .collectors.authlog import AuthLogCollector
@@ -63,6 +64,16 @@ class Centinel:
         canary = {u.strip() for u in (args.canary or "").split(",") if u.strip()}
         self.engine = CorrelationEngine(self.bus, canary_users=canary)
         self.store = EventStore(safe_path(args.db))
+        self.anomaly = None
+        if getattr(args, "anomaly", False):
+            # Capa de IA: aprende el tráfico normal y alerta de lo que se sale.
+            from .ml.anomaly import AnomalyDetector
+            from .ml.train import default_model_dir, load_or_train
+            mdir = args.anomaly_dir or default_model_dir()
+            model, how = load_or_train(mdir)
+            self.anomaly = AnomalyDetector(model)
+            print(f"[centinel] detección de anomalías activa: {how} "
+                  f"(umbral {model.threshold:.2f})")
         if args.web:
             # Respuesta activa para el dashboard: dry-run por defecto (registra
             # sin tocar el firewall); --respond-live aplica nft/iptables de verdad.
@@ -194,10 +205,30 @@ class Centinel:
                 ev = await self.engine.process(ev)
                 await self.store.save(ev)
                 await self.bus_out.publish(ev)
+                if self.anomaly is not None:
+                    await self._emit_anomalies(self.anomaly.observe(ev))
             except asyncio.CancelledError:
                 raise
             except Exception as exc:   # noqa: BLE001
                 self._note_error("pipeline", exc)
+
+    async def _emit_anomalies(self, alerts) -> None:
+        """Las alertas de IA van al store y a la presentación/alerter. No pasan
+        por la correlación: avisan, pero no disparan la respuesta activa."""
+        for a in alerts:
+            await self.store.save(a)
+            await self.bus_out.publish(a)
+
+    async def _anomaly_tick(self) -> None:
+        """Cierra ventanas vencidas aunque deje de llegar tráfico."""
+        while True:
+            await asyncio.sleep(self.anomaly.model.window / 2)
+            try:
+                await self._emit_anomalies(self.anomaly.flush(time.time()))
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:   # noqa: BLE001
+                self._note_error("anomalías", exc)
 
     def _note_error(self, where: str, exc: BaseException) -> None:
         """Registra un fallo en ejecución (acotado) para el informe final."""
@@ -236,6 +267,9 @@ class Centinel:
                 return
         tasks = [asyncio.create_task(self._pipeline()),
                  asyncio.create_task(self._guard("dashboard", self.dashboard.run()))]
+        if self.anomaly is not None:
+            tasks.append(asyncio.create_task(
+                self._guard("anomalías", self._anomaly_tick())))
         if getattr(self.args, "alert_webhook", None):
             from .alerter import WebhookAlerter
             al = WebhookAlerter(self.bus_out, self.args.alert_webhook,
@@ -323,7 +357,7 @@ def _load_oui(path: str | None) -> dict[str, str]:
     return db
 
 
-def main() -> None:
+def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="centinel",
         description="Centinel — rastreo multicapa de amenazas en tiempo real")
     p.add_argument("--db", default="centinel.db", help="ruta del event store")
@@ -393,6 +427,22 @@ def main() -> None:
                         "(por defecto usa las reglas empaquetadas).")
     p.add_argument("--yara-interval", type=float, default=30.0,
                    help="segundos entre barridos del escaneo YARA")
+    p.add_argument("--anomaly", action="store_true",
+                   help="detección de anomalías con IA (Isolation Forest, sin "
+                        "dependencias): aprende el tráfico normal y alerta de "
+                        "lo que se sale aunque ninguna regla salte. La primera "
+                        "vez entrena una base sintética; reentrena con "
+                        "--anomaly-train.")
+    p.add_argument("--anomaly-dir", default=None,
+                   help="dónde guardar el modelo firmado (HMAC). Por defecto "
+                        "~/.local/share/centinel/anomaly")
+    p.add_argument("--anomaly-train", action="store_true",
+                   help="(re)entrena el modelo de anomalías, muestra su "
+                        "validación y sale. Con --anomaly-from-db usa el "
+                        "historial real del event store (--db).")
+    p.add_argument("--anomaly-from-db", action="store_true",
+                   help="con --anomaly-train: entrenar con los eventos de --db "
+                        "en vez del tráfico sintético")
     p.add_argument("--rootcheck", action="store_true",
                    help="vigilar persistencia: SUID/SGID nuevos o en sitios raros "
                         "y cron/systemd con patrones de backdoor")
@@ -530,6 +580,11 @@ def main() -> None:
     p.add_argument("--explain-url", default=None,
                    help="URL del Ollama local para --explain (por defecto "
                         "http://localhost:11434; solo loopback salvo config)")
+    return p
+
+
+def main() -> None:
+    p = build_parser()
     args = p.parse_args()
     if args.simulate and args.respond_live:
         p.error("--respond-live no se permite con --simulate "
@@ -551,6 +606,21 @@ def main() -> None:
     if args.report:
         from .storage.report import forensic_report
         print(forensic_report(safe_path(args.db)))
+        sys.exit(0)
+
+    if args.anomaly_train:
+        from .ml.train import default_model_dir, save_model, train_model
+        db = safe_path(args.db, must_exist=True) if args.anomaly_from_db \
+            else None
+        try:
+            model, rep = train_model(db)
+        except ValueError as exc:
+            print(f"[centinel] no pude entrenar: {exc}", file=sys.stderr)
+            sys.exit(2)
+        mdir = args.anomaly_dir or default_model_dir()
+        save_model(model, mdir)
+        print(rep.text())
+        print(f"[centinel] modelo guardado (firmado) en {mdir}")
         sys.exit(0)
 
     if args.verify_log:

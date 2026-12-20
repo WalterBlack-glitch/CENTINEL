@@ -16,6 +16,7 @@ visible) y fabricante del dispositivo.
 **CENTINEL** is a real-time, multi-layer intrusion detection and response tool for Linux servers, written in Python with **zero mandatory dependencies**.
 
 - **Detects** SSH brute force, password spraying, port scans, logins after repeated failures, C2 beaconing, DNS exfiltration, reverse shells and fileless execution, and maps findings to **MITRE ATT&CK** (30 techniques referenced in the code).
+- **Learns normal traffic (AI):** an Isolation Forest, written in pure Python, learns what normal traffic looks like on the host and raises an explained alert when an IP behaves differently, even when no rule matches (e.g. a lateral sweep across the LAN).
 - **Correlates** signals per attacker in a sliding window and shows where each threat comes from (IP, MAC on the LAN, device vendor).
 - **Keeps a tamper-evident log:** an HMAC-chained SQLite event store; `--verify-log` detects edited or deleted events.
 - **Responds safely:** firewall blocking with `nft`/`iptables`, dry-run by default, never blocks private or allow-listed addresses.
@@ -86,6 +87,47 @@ Flags principales: `--simulate`, `--sniff`, `--iface`, `--no-authlog`,
 `--verify-log`, `--alert-webhook`, `--digest-webhook`.
 
 Guía completa de uso (cheatsheet, servicio systemd, lanzador Windows, honeypot, referencia de flags y más) en [docs/GUIA.md](docs/GUIA.md).
+
+## Detección de anomalías con IA
+
+Las reglas detectan lo que ya sabemos describir. Para lo que no, CENTINEL
+aprende **cómo se ve el tráfico normal** de la máquina y avisa cuando una IP
+se sale de ese patrón, aunque ninguna regla salte.
+
+```bash
+python -m centinel --simulate --anomaly        # la 1.ª vez entrena una base sintética
+python -m centinel --anomaly-train             # reentrena y muestra la validación
+python -m centinel --anomaly-train --anomaly-from-db --db centinel.db   # con tu historial real
+```
+
+- **Modelo:** Isolation Forest (Liu, Ting y Zhou, 2008) implementado en Python
+  puro, sin scikit-learn ni numpy. Agrupa los eventos de cada IP en ventanas
+  de 60 s y mide 8 rasgos: volumen, puertos y destinos distintos, usuarios
+  probados, proporción de fallos, variedad de eventos, severidad y ritmo.
+- **Control de rango:** el bosque no aísla bien un valor fuera de rango en un
+  rasgo que casi no varía (p. ej. "IPs destino" siempre 1). El score final es
+  el mayor entre el del bosque y cuánto se sale cada rasgo de lo visto al
+  entrenar.
+- **Explicable:** cada alerta dice qué se salió de lo normal, por ejemplo
+  `ips_destino 25 (normal hasta 1)`.
+- **Datos de entrenamiento:** por defecto, 24 h de tráfico normal **sintético
+  que genera CENTINEL** (no es un dataset público). Lo recomendado es
+  reentrenar con `--anomaly-from-db` tras unos días de uso, porque cada red
+  tiene su propio "normal".
+- **Seguro:** el modelo se guarda en JSON firmado con HMAC, nunca en pickle;
+  si alguien lo manipula para ocultar un ataque, no se carga. Las alertas de
+  IA avisan pero **no bloquean**: la respuesta activa sigue dependiendo del
+  motor de correlación.
+
+Validación con datos que el modelo no vio (salida de `--anomaly-train`):
+
+| Prueba | Resultado |
+|--------|-----------|
+| Tráfico normal nuevo (6 h) | 0,5 % de ventanas marcadas |
+| Escaneo de puertos | detectado |
+| Password spraying | detectado |
+| Barrido lateral por la LAN (ninguna regla lo cubre) | detectado |
+| Flood a 443 | detectado |
 
 ## Arquitectura
 

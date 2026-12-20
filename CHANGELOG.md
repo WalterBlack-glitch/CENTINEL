@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-20 — Detección de anomalías con IA
+
+### Nuevo
+- **`--anomaly`**: capa de IA que aprende el tráfico normal y alerta
+  (`traffic_anomaly`) cuando una IP se sale de él. Isolation Forest en Python
+  puro (`centinel/ml/anomaly.py`) más un control de rango para rasgos que casi
+  no varían; cada alerta explica qué rasgo se salió.
+- **`--anomaly-train`** (con `--anomaly-from-db` opcional): reentrena, valida
+  con tráfico normal nuevo y cuatro ataques sintéticos, y guarda el modelo en
+  JSON firmado con HMAC (`centinel/ml/train.py`).
+- 27 tests nuevos (`tests/test_ml_anomaly.py`).
+
 ## 2026-10-30 — RECON: nmap XML, diff entre corridas e informe HTML
 
 ### Nuevo
