@@ -15,8 +15,37 @@ import asyncio
 import ipaddress
 import json
 
+import hmac
+import secrets
+
 from ..core import EventBus, Severity, ThreatEvent
 from ..correlation.engine import CorrelationEngine
+
+
+def auth_ok(expected: str, path: str, authorization: str = "",
+            query_token: str = "") -> bool:
+    """Decide si una petición al dashboard está autenticada.
+
+    - "/" sirve solo el HTML estático (sin datos): siempre abierta.
+    - El resto exige `Authorization: Bearer <token>`. Un navegador no puede
+      poner esa cabecera en una petición de otro origen sin preflight CORS (y
+      no hay CORS habilitado), así que una web maliciosa abierta en tu
+      navegador NO puede bloquear IPs ni leer datos aunque apunte a
+      127.0.0.1 (CSRF).
+    - Solo /ws acepta el token en la URL (?token=), porque la API WebSocket
+      del navegador no permite cabeceras. En el resto se ignora para que el
+      token no acabe en logs ni en el historial.
+    """
+    if path == "/":
+        return True
+    if not expected:
+        return False
+    got = ""
+    if authorization.startswith("Bearer "):
+        got = authorization[7:].strip()
+    elif path == "/ws":
+        got = query_token
+    return bool(got) and hmac.compare_digest(got.encode(), expected.encode())
 
 try:
     from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request
@@ -36,15 +65,12 @@ class WebDashboard:
         self.host = host
         self.port = port
         self.responder = responder   # respuesta activa (firewall) opcional
-        # Token Bearer obligatorio si el dashboard escucha fuera de loopback.
-        # Si no se pasa y el bind NO es loopback, se autogenera y se imprime
-        # por stdout (única vez). En loopback queda opcional.
-        if auth_token is None and host not in ("127.0.0.1", "::1", "localhost"):
-            import secrets
-            auth_token = secrets.token_urlsafe(32)
-            print(f"[centinel] dashboard expuesto fuera de loopback: token "
-                  f"autogenerado (guárdalo):\n    {auth_token}")
-        self.auth_token = auth_token
+        # Token Bearer SIEMPRE obligatorio, también en loopback: "solo escucha
+        # en 127.0.0.1" no protege de una página web abierta en tu navegador,
+        # que sí puede hablar con 127.0.0.1 (CSRF contra /api/block).
+        # Si no se pasa --web-token, se autogenera uno por arranque.
+        self._token_generated = not auth_token
+        self.auth_token = auth_token or secrets.token_urlsafe(32)
 
     @staticmethod
     def available() -> bool:
@@ -53,33 +79,17 @@ class WebDashboard:
     def _build_app(self):
         app = FastAPI(title="Centinel")
 
-        # Middleware de autenticación: si hay token, exigir Authorization Bearer
-        # (o ?token=... para WebSocket que no permite headers). Excepción: la
-        # raíz "/" sirve HTML estático, no datos sensibles.
-        if self.auth_token:
-            from fastapi import HTTPException
-            from starlette.middleware.base import BaseHTTPMiddleware
+        # Autenticación de todas las peticiones HTTP (reglas en auth_ok).
+        # El WebSocket no pasa por este middleware: se comprueba en /ws.
+        token = self.auth_token
 
-            class _Auth(BaseHTTPMiddleware):
-                def __init__(self, app, token):
-                    super().__init__(app)
-                    self.token = token
-
-                async def dispatch(self, request, call_next):
-                    if request.url.path == "/":
-                        return await call_next(request)
-                    got = request.headers.get("authorization", "")
-                    if got.startswith("Bearer "):
-                        got = got[7:]
-                    else:
-                        got = request.query_params.get("token", "")
-                    import hmac as _h
-                    if not _h.compare_digest(got, self.token):
-                        return JSONResponse({"ok": False, "detail": "auth"},
-                                            status_code=401)
-                    return await call_next(request)
-
-            app.add_middleware(_Auth, token=self.auth_token)
+        @app.middleware("http")
+        async def _auth(request: Request, call_next):
+            if not auth_ok(token, request.url.path,
+                           request.headers.get("authorization", "")):
+                return JSONResponse({"ok": False, "detail": "auth"},
+                                    status_code=401)
+            return await call_next(request)
 
         @app.get("/", response_class=HTMLResponse)
         async def index():
@@ -159,6 +169,12 @@ class WebDashboard:
 
         @app.websocket("/ws")
         async def ws(sock: WebSocket):
+            # Antes /ws no exigía token nunca (el middleware HTTP no ve los
+            # WebSocket): cualquiera que alcanzara el puerto leía los eventos.
+            if not auth_ok(token, "/ws", sock.headers.get("authorization", ""),
+                           sock.query_params.get("token", "")):
+                await sock.close(code=1008)
+                return
             await sock.accept()
             queue = self.bus.subscribe(maxsize=500)
             try:
@@ -182,7 +198,12 @@ class WebDashboard:
                                 access_log=False)
         server = uvicorn.Server(config)
         server.install_signal_handlers = lambda: None  # corre como task anidada
-        print(f"[centinel] dashboard web en http://{self.host}:{self.port}")
+        shown = "[::1]" if self.host == "::1" else self.host
+        if self._token_generated:
+            print("[centinel] token del dashboard generado para esta sesión "
+                  "(fija uno con --web-token).")
+        print(f"[centinel] dashboard web (abre este enlace, lleva el token):\n"
+              f"    http://{shown}:{self.port}/#token={self.auth_token}")
         auto = asyncio.create_task(self._autoblock()) if self.responder else None
         try:
             await server.serve()
@@ -478,6 +499,13 @@ const $=s=>document.querySelector(s);
 const esc=s=>(s==null?'':String(s)).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const SEV=['INFO','LOW','MED','HIGH','CRIT'];
 let total=0,alerts=0,crit=0,win=[];
+// --- auth: el token viaja en el fragmento (#token=...), que el navegador no
+// envía al servidor ni queda en logs; se manda como cabecera Bearer. ---
+const TOKEN=new URLSearchParams(location.hash.slice(1)).get('token')||'';
+function api(url,opts){opts=opts||{};opts.headers=Object.assign({},opts.headers,
+ {'Authorization':'Bearer '+TOKEN});return fetch(url,opts).then(r=>{
+ if(r.status===401){$('#stxt').textContent='sin token: abre el enlace que imprime centinel';}
+ return r;});}
 // --- respuesta activa: la app puede bloquear IPs (boton o auto-bloqueo) ---
 let blockedSet=new Set();
 function blkBtn(ip){return blockedSet.has(ip)
@@ -485,7 +513,7 @@ function blkBtn(ip){return blockedSet.has(ip)
  : '<button class="blk" data-ip="'+esc(ip)+'">🛡 bloquear</button>';}
 async function block(ip,btn){
  if(btn){btn.disabled=true;btn.textContent='…';}
- try{const r=await(await fetch('/api/block',{method:'POST',
+ try{const r=await(await api('/api/block',{method:'POST',
    headers:{'Content-Type':'application/json'},body:JSON.stringify({ip})})).json();
   if(r.ok)blockedSet.add(ip);
   if(btn){btn.classList.toggle('bgood',!!r.ok);btn.disabled=!!r.ok;
@@ -560,8 +588,8 @@ $('#remed_reopen').onclick=()=>{$('#remed').classList.add('show');
 async function refresh(){
  try{
   // IPs ya bloqueadas (para pintar los botones) antes de render de actores.
-  try{blockedSet=new Set(await (await fetch('/api/blocked')).json());}catch(_){}
-  const a=await (await fetch('/api/actors')).json();
+  try{blockedSet=new Set(await (await api('/api/blocked')).json());}catch(_){}
+  const a=await (await api('/api/actors')).json();
   $('#act_empty').style.display=a.length?'none':'block';
   const mx=Math.max(100,...a.map(x=>x.score));
   const aScroll=$('#actors').closest('.scroll'),aTop=aScroll?aScroll.scrollTop:0;
@@ -573,14 +601,14 @@ async function refresh(){
     <td>${x.fails}</td><td>${x.users}</td><td>${x.ports}</td>
     <td>${blkBtn(x.ip)}</td></tr>`).join('');
   if(aScroll)aScroll.scrollTop=aTop;
-  const s=await (await fetch('/api/stats')).json();
+  const s=await (await api('/api/stats')).json();
   $('#k_actors').textContent=s.actors;$('#k_top').textContent=Math.round(s.top_score);
   $('#b_blocked').textContent=s.blocked||0;
   const md=$('#b_mode');
   md.textContent=s.mode==='live'?'LIVE':(s.mode==='dry-run'?'DRY-RUN':'off');
   md.className='md '+(s.mode==='live'?'live':'dryrun');
   // Adversarios atribuidos (botnets agrupadas en un solo actor)
-  const cl=await (await fetch('/api/clusters')).json();
+  const cl=await (await api('/api/clusters')).json();
   $('#b_clusters').textContent=cl.length;
   $('#cl_empty').style.display=cl.length?'none':'block';
   const clTop=$('#clusters').scrollTop;
@@ -598,7 +626,7 @@ async function refresh(){
  }catch(e){}}
 setInterval(()=>{const now=Date.now();win=win.filter(t=>now-t<3000);
  $('#k_eps').textContent=(win.length/3).toFixed(1)+'/s';},500);
-function connect(){const ws=new WebSocket((location.protocol==='https:'?'wss':'ws')+'://'+location.host+'/ws');
+function connect(){const ws=new WebSocket((location.protocol==='https:'?'wss':'ws')+'://'+location.host+'/ws?token='+encodeURIComponent(TOKEN));
  ws.onopen=()=>{$('#dot').className='dot on';$('#stxt').textContent='EN VIVO';};
  ws.onclose=()=>{$('#dot').className='dot';$('#stxt').textContent='reconectando…';setTimeout(connect,1500);};
  ws.onmessage=ev=>feedRow(JSON.parse(ev.data));}

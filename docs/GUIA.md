@@ -337,7 +337,7 @@ Todo lo que acepta `centinel` (también visible con `--help`):
 | Flag | Qué hace | Default |
 |---|---|---|
 | `--web` · `--web-host H` · `--web-port P` | dashboard web (WebSocket + mapa) | off · `127.0.0.1` · 8787 |
-| `--web-token TOK` | Bearer obligatorio para el dashboard | — |
+| `--web-token TOK` | Token Bearer del dashboard, obligatorio siempre (también en 127.0.0.1). Al arrancar se imprime el enlace `http://host:puerto/#token=...` | autogenerado |
 
 **Respuesta y alertas**
 

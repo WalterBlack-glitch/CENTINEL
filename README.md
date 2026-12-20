@@ -115,6 +115,10 @@ la auditoría completa (13 hallazgos) y sus mitigaciones:
   de username sin espacios y revalida la IP con `ipaddress`.
 - **Anti-DoS de memoria:** dict de actores con purga por inactividad y tope duro
   (`MAX_ACTORS`); cachés rDNS con LRU+TTL acotadas; backpressure en el bus.
+- **Dashboard autenticado siempre:** token Bearer obligatorio en la API y en el
+  WebSocket, también en `127.0.0.1`, para que una página web abierta en tu
+  navegador no pueda bloquear IPs ni leer eventos (CSRF). El enlace con el
+  token se imprime al arrancar (`#token=...`, nunca viaja al servidor).
 - **Menor privilegio:** abre los recursos privilegiados y luego hace
   `setuid`/`setgid` a `nobody` (`--user`, `--no-drop`). Mejor aún, **no correr
   como root**: otorga capabilities al binario y lee el log por grupo `adm`:
