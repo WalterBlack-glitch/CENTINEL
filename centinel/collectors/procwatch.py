@@ -12,6 +12,13 @@ el nombre:
   3. **Residente escribible** — un ejecutable corriendo desde `%TEMP%`,
      `%APPDATA%`, `Downloads`, `ProgramData`… sin firma de un editor de
      confianza. Ahí casi nunca vive software legítimo residente.
+  4. **Living-off-the-land** — un intérprete legítimo y firmado (`powershell`,
+     `mshta`, `rundll32`, `certutil`…) cuya **línea de comando** lleva el patrón
+     del ataque (`-enc`, `iex`, descarga, squiblydoo…). Es el mismo clasificador
+     que `winpersist` aplica a los arranques (`lotl.classify_live_command`),
+     reusado aquí para pillar el ataque **mientras corre**, no al día siguiente.
+     Recalibrado: en un proceso vivo los patrones débiles (ventana oculta,
+     `-nop`) son ruido y no disparan solos (ROADMAP #14).
 
 La decisión (`classify_process`) es **pura y testeable**: entra un `ProcInfo`
 normalizado (nombre, ruta, firmante, firma-válida, padre), salen motivos +
@@ -34,6 +41,7 @@ from dataclasses import dataclass
 
 from ..core import Severity, ThreatEvent
 from .base import Collector
+from .lotl import classify_live_command
 
 # En Windows, un subprocess lanzado desde una app con GUI (el tracker tkinter)
 # abre una ventana de consola por cada llamada. CREATE_NO_WINDOW la suprime; en
@@ -102,6 +110,10 @@ class ProcInfo:
     signer: str          # nombre del firmante ("" si sin firma)
     sig_valid: bool      # ¿firma Authenticode válida?
     parent_name: str     # nombre del proceso padre ("" si desconocido)
+    command: str = ""    # línea de comando completa ("" si no se pudo leer).
+    #                      Campo nuevo y opcional: el chequeo LOTL en procesos
+    #                      vivos (ROADMAP #14) mira aquí. Va al final con valor
+    #                      por defecto para no romper la construcción posicional.
 
 
 def norm_path(path: str) -> str:
@@ -194,6 +206,15 @@ def classify_process(
                          int(Severity.HIGH))
                 break
 
+    # 4) Living-off-the-land: la línea de comando del proceso vivo lleva el
+    #    patrón de un intérprete legítimo abusado (`-enc`, `iex`, descarga,
+    #    certutil -urlcache, mshta http…, squiblydoo, pipe a intérprete). Reusa
+    #    el clasificador puro de `lotl`, recalibrado para residentes: los
+    #    patrones débiles solos son ruido y no disparan (ROADMAP #14).
+    lotl_reasons, lotl_sev = classify_live_command(p.command, p.name)
+    for r in lotl_reasons:
+        bump(f"LOTL: {r}", lotl_sev)
+
     return reasons, sev
 
 
@@ -219,7 +240,8 @@ def scan(
             tags={"proc", "host", "windows"},
             enrichment={"pid": p.pid, "name": p.name, "path": p.path,
                         "signer": p.signer, "sig_valid": p.sig_valid,
-                        "parent": p.parent_name, "reasons": list(reasons)}))
+                        "parent": p.parent_name, "command": p.command,
+                        "reasons": list(reasons)}))
     return events
 
 
@@ -262,7 +284,7 @@ _PS_ENUM = r"""
 $ErrorActionPreference='SilentlyContinue'
 $sys=@('smss.exe','csrss.exe','wininit.exe','services.exe','lsass.exe','winlogon.exe','svchost.exe','lsaiso.exe','fontdrvhost.exe','dwm.exe','spoolsv.exe','taskhostw.exe','runtimebroker.exe','ctfmon.exe','conhost.exe','searchindexer.exe','sihost.exe','explorer.exe','searchhost.exe','startmenuexperiencehost.exe','audiodg.exe','dllhost.exe','userinit.exe')
 $wr=@($env:TEMP,$env:APPDATA,"$env:LOCALAPPDATA\Temp","$env:USERPROFILE\Downloads",$env:PUBLIC,$env:ProgramData)|?{$_}|%{$_.ToLower()}
-$procs=Get-CimInstance Win32_Process|Select-Object ProcessId,Name,ExecutablePath,ParentProcessId
+$procs=Get-CimInstance Win32_Process|Select-Object ProcessId,Name,ExecutablePath,ParentProcessId,CommandLine
 $byId=@{}; foreach($p in $procs){$byId[[int]$p.ProcessId]=$p}
 $out=foreach($p in $procs){
   $path=$p.ExecutablePath; $pl=if($path){($path -replace '^\\\\\?\\','').ToLower()}else{''}
@@ -275,7 +297,7 @@ $out=foreach($p in $procs){
     if($s.SignerCertificate){$signer=($s.SignerCertificate.Subject -replace '^CN=','').Split(',')[0].Trim('"',' ')}
   } else { $valid=$true }
   $par=if($byId[[int]$p.ParentProcessId]){$byId[[int]$p.ParentProcessId].Name}else{''}
-  [PSCustomObject]@{pid=[int]$p.ProcessId;name=$p.Name;path=$path;signer=$signer;sig_valid=[bool]$valid;parent=$par}
+  [PSCustomObject]@{pid=[int]$p.ProcessId;name=$p.Name;path=$path;signer=$signer;sig_valid=[bool]$valid;parent=$par;command=[string]$p.CommandLine}
 }
 $out|ConvertTo-Json -Compress -Depth 3
 """
@@ -306,7 +328,8 @@ def enumerate_windows_procs(timeout: float = 90.0) -> list[ProcInfo]:
                 pid=int(r.get("pid", 0)), name=str(r.get("name", "")),
                 path=str(r.get("path") or ""), signer=str(r.get("signer") or ""),
                 sig_valid=bool(r.get("sig_valid", False)),
-                parent_name=str(r.get("parent") or "")))
+                parent_name=str(r.get("parent") or ""),
+                command=str(r.get("command") or "")))
         except (ValueError, TypeError):
             continue
     return procs

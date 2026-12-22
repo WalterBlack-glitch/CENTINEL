@@ -204,3 +204,68 @@ def test_multiples_motivos_toman_la_severidad_maxima():
     reasons, sev = _c(p)
     assert sev == int(Severity.CRITICAL)
     assert len(reasons) >= 2
+
+
+# ---------------------------------------------------------------- LOTL
+# ProcWatch aplica a los procesos VIVOS los mismos patrones de línea de comando
+# que winpersist aplica a los arranques (ROADMAP #14): pilla el ataque mientras
+# corre. El `command` es un campo opcional de ProcInfo; sin él, nada cambia.
+
+def test_lotl_powershell_enc_en_proceso_vivo_es_critico():
+    # powershell firmado y en System32 (limpio por suplantación/ruta) pero su
+    # LÍNEA DE COMANDO lo delata: es el caso living-off-the-land puro.
+    p = ProcInfo(4321, "powershell.exe",
+                 r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+                 "Microsoft Windows", True, "explorer.exe",
+                 command="powershell.exe -w hidden -enc SQBFAFgA")
+    reasons, sev = _c(p)
+    assert sev == int(Severity.CRITICAL)
+    assert any(r.startswith("LOTL:") and "base64" in r for r in reasons)
+
+
+def test_lotl_ventana_oculta_sola_no_alerta_en_proceso_vivo():
+    # Recalibración: un patrón débil suelto (ventana oculta) NO dispara en un
+    # proceso residente, aunque en un arranque sí sería "algo que mirar".
+    p = ProcInfo(4322, "powershell.exe",
+                 r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+                 "Microsoft Windows", True, "explorer.exe",
+                 command="powershell.exe -w hidden -nop -c Get-Date")
+    reasons, sev = _c(p)
+    assert reasons == [] and sev == 0
+
+
+def test_lotl_sin_command_no_cambia_nada():
+    # Compatibilidad: ProcInfo sin `command` (construcción posicional antigua)
+    # sigue clasificándose solo por nombre/ruta/firma/padre.
+    p = ProcInfo(4323, "notepad.exe", r"C:\Windows\System32\notepad.exe",
+                 "Microsoft Windows", True, "explorer.exe")
+    assert p.command == ""
+    reasons, sev = _c(p)
+    assert reasons == [] and sev == 0
+
+
+def test_lotl_se_combina_con_suplantacion_y_toma_maxima_severidad():
+    # Falso svchost en Temp (suplantación CRITICAL) que además corre un -enc.
+    p = ProcInfo(4324, "svchost.exe",
+                 r"C:\Users\Cris\AppData\Local\Temp\svchost.exe",
+                 "", False, "explorer.exe",
+                 command=r"svchost.exe -enc BQBwAA==")
+    reasons, sev = _c(p)
+    assert sev == int(Severity.CRITICAL)
+    assert any("SUPLANTACIÓN" in r for r in reasons)
+    assert any(r.startswith("LOTL:") for r in reasons)
+
+
+def test_lotl_scan_incluye_command_en_enrichment():
+    procs = [
+        ProcInfo(10, "powershell.exe",
+                 r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+                 "Microsoft Windows", True, "explorer.exe",
+                 command="powershell -enc QQBBAEEA"),
+    ]
+    events = scan(procs, win_dir=WIN, writable_dirs=WRITABLE)
+    assert len(events) == 1
+    ev = events[0]
+    assert ev.severity == Severity.CRITICAL
+    assert ev.enrichment["command"] == "powershell -enc QQBBAEEA"
+    assert any("LOTL" in r for r in ev.enrichment["reasons"])
