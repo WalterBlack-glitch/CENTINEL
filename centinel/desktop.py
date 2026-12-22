@@ -31,7 +31,7 @@ from .collectors.procwatch import (
     NO_WINDOW, enumerate_windows_procs, scan, default_win_dir,
     default_writable_dirs, default_allowed_paths,
 )
-from .collectors import hashwatch, injectwatch, winpersist
+from .collectors import hashwatch, injectwatch, winexotic, winpersist
 from .config import Config, load_config, write_example
 from .core import Severity
 from .baseline_store import BaselineStore
@@ -90,6 +90,10 @@ def collect(cfg: Config | None = None) -> dict:
         # Solo lectura: nada se desactiva ni se borra.
         events += winpersist.scan(win_dir=win, writable_dirs=writable,
                                   allowed_paths=allowed)
+    if cfg.watch_exotic_persistence:
+        # Vectores exóticos: suscripciones WMI, COM hijacking, IFEO, AppInit_DLLs.
+        # Cierra el límite conocido de winpersist. También solo lectura.
+        events += winexotic.scan(writable_dirs=writable, allowed_paths=allowed)
     if cfg.watch_hashes:
         events += _scan_hashes(cfg)
     mem = windows_memory_summary()
