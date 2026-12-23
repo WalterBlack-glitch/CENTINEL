@@ -41,47 +41,16 @@ from dataclasses import dataclass
 
 from ..core import Severity, ThreatEvent
 from .procwatch import NO_WINDOW, _is_trusted, norm_path
+# Los patrones LOTL de línea de comando viven en `lotl` (puro) para que
+# `procwatch` los reuse tal cual en los procesos vivos — es el mismo clasificador
+# probado, solo cambia la fuente de las líneas de comando (ROADMAP #14).
+from .lotl import (  # noqa: F401  (command_flags se reexporta para la API pública)
+    _DEBIL_ESPERADO, _DEBILES, _FUERTES, _INTERPRETES, command_flags,
+)
 
 # Sitios desde los que se arranca algo. El nombre se usa en el mensaje.
 UBICACIONES = ("HKLM\\Run", "HKLM\\RunOnce", "HKCU\\Run", "HKCU\\RunOnce",
                "Startup", "Startup (común)", "Servicio", "Tarea programada")
-
-# Intérpretes que el atacante usa porque ya vienen firmados por Microsoft.
-_INTERPRETES = frozenset({
-    "powershell.exe", "pwsh.exe", "cmd.exe", "wscript.exe", "cscript.exe",
-    "mshta.exe", "rundll32.exe", "regsvr32.exe", "certutil.exe", "bitsadmin.exe",
-    "msiexec.exe", "installutil.exe", "regasm.exe", "regsvcs.exe", "curl.exe",
-    "msbuild.exe", "forfiles.exe", "pcalua.exe", "conhost.exe",
-})
-
-# Patrones FUERTES: por sí solos bastan para un veredicto grave, porque no
-# tienen uso legítimo conocido en un arranque automático.
-_FUERTES = (
-    (re.compile(r"\s-enc(?:odedcommand)?\b", re.I), "comando PowerShell codificado en base64"),
-    (re.compile(r"\s-e\s+[A-Za-z0-9+/=]{40,}"), "carga base64 larga en la línea de comando"),
-    (re.compile(r"\b(?:iex|invoke-expression)\b", re.I), "Invoke-Expression (ejecuta texto como código)"),
-    (re.compile(r"\b(?:downloadstring|downloadfile|invoke-webrequest|iwr|wget)\b", re.I), "descarga desde la línea de comando"),
-    (re.compile(r"\bfrombase64string\b", re.I), "decodifica base64 en memoria"),
-    (re.compile(r"\bcertutil\b.*\s-(?:decode|urlcache)\b", re.I), "certutil usado para descargar o decodificar"),
-    (re.compile(r"\bbitsadmin\b.*\s/transfer\b", re.I), "bitsadmin usado para descargar"),
-    (re.compile(r"\bmshta\b.*(?:https?:|javascript:|vbscript:)", re.I), "mshta ejecutando script remoto"),
-    (re.compile(r"\brundll32\b.*(?:javascript:|url\.dll|\.dll\s*,\s*#\d+)", re.I), "rundll32 con invocación anómala"),
-    (re.compile(r"\bregsvr32\b.*\s/i:\s*https?:", re.I), "regsvr32 con scriptlet remoto (squiblydoo)"),
-    (re.compile(r"\|\s*(?:iex|invoke-expression|cmd|powershell)\b", re.I), "salida canalizada a un intérprete"),
-)
-
-# Patrones DÉBILES: frecuentes en software legítimo (y en las propias tareas de
-# Windows, que no tienen ventana que mostrar). Acompañan a un veredicto, nunca
-# lo deciden solos: tratarlos como graves llena la pantalla de ruido y enseña
-# al usuario a ignorar las alertas, que es el peor resultado posible.
-_DEBILES = (
-    (re.compile(r"\s-(?:w|windowstyle)\s+hidden\b", re.I), "ventana oculta"),
-    (re.compile(r"\s-nop(?:rofile)?\b.*\s-(?:c|command)\b", re.I), "PowerShell sin perfil ejecutando comando"),
-    (re.compile(r"-executionpolicy\s+bypass", re.I), "política de ejecución anulada"),
-)
-
-# Las tareas programadas corren sin escritorio: la ventana oculta es lo normal.
-_DEBIL_ESPERADO = {"Tarea programada": {"ventana oculta"}}
 
 # Extensiones que Authenticode no puede firmar: exigirles firma es exigir algo
 # imposible, así que su ausencia no puede pesar como la de un .exe sin firmar.
@@ -170,19 +139,6 @@ def _en_escribible(path_l: str, writable_dirs: tuple[str, ...]) -> bool:
 
 def _permitido(path_l: str, allowed_paths: tuple[str, ...]) -> bool:
     return any(p and path_l.startswith(p) for p in allowed_paths)
-
-
-def command_flags(command: str, location: str = "") -> tuple[list[str], list[str]]:
-    """(motivos fuertes, motivos débiles) de una línea de comando. Puro.
-
-    Los débiles que son normales en esa ubicación se descartan: una tarea
-    programada con la ventana oculta no es noticia.
-    """
-    cmd = command or ""
-    fuertes = [m for p, m in _FUERTES if p.search(cmd)]
-    esperados = _DEBIL_ESPERADO.get(location, frozenset())
-    debiles = [m for p, m in _DEBILES if p.search(cmd) and m not in esperados]
-    return fuertes, debiles
 
 
 def _firmable(path_l: str) -> bool:
