@@ -84,7 +84,7 @@ ficheros. Es más honesto compararlo con Wazuh o Suricata que con Defender.
 
 ### 🩹 Debilidades
 - ~~**Sin firmas ni escaneo de ficheros**~~ — MITIGADO: `--yara` escanea ficheros en directorios efímeros contra reglas YARA (opcional). Falta cobertura de disco completo y feeds actualizados.
-- ~~**Sin ML**~~ — MITIGADO: `centinel/ml/scoring.py` añade una regresión logística sin dependencias como segunda opinión (confianza 0..1) que combina señales de forma no lineal y sube a HIGH lo que el modelo también ve malicioso. Pendiente: pipeline de entrenamiento con datos reales (hoy los pesos son calibrados a mano).
+- ~~**Sin ML**~~ — MITIGADO: `centinel/ml/scoring.py` añade una regresión logística sin dependencias como segunda opinión (confianza 0..1) que combina señales de forma no lineal y sube a HIGH lo que el modelo también ve malicioso. Ya hay **corpus etiquetado** (`centinel/ml/corpus.py`) y **banco de pruebas** (`centinel/ml/benchmark.py`, `python -m centinel.ml.benchmark`) que miden precisión/recall de forma reproducible. Pendiente: pipeline de entrenamiento que ajuste los pesos sobre ese corpus (hoy los pesos siguen calibrados a mano).
 - **Solo Linux** en el core (Windows vía WSL). PARCIAL: `procwatch` +
   `centinel-desktop` añaden un compañero nativo de Windows que caza procesos que
   suplantan al sistema y muestra el consumo de RAM; aún no es un HIDS completo en
