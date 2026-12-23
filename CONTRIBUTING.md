@@ -93,15 +93,15 @@ Si tu cambio altera comportamiento visible, actualiza en el mismo PR:
 | [README.md](README.md) | flag nuevo, capa nueva, cambio de uso |
 | [CHANGELOG.md](CHANGELOG.md) | siempre que haya cambio visible (SemVer) |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | módulo nuevo o responsabilidad que cambia |
-| [RECON.md](RECON.md) | cambios en el modo recon |
-| [docs/ROADMAP.md](docs/ROADMAP.md) · [ROADMAP.md](ROADMAP.md) | marca lo hecho |
+| [docs/RECON.md](docs/RECON.md) | cambios en el modo recon |
+| [docs/ROADMAP.md](docs/ROADMAP.md) · [docs/MASTERPLAN.md](docs/MASTERPLAN.md) | marca lo hecho |
 
 ## Seguridad
 
 ¿Encontraste un fallo de seguridad **en CENTINEL mismo**? No abras un issue
 público: escribe al autor. Las auditorías del propio código están en
-[SECURITY_AUDIT.md](SECURITY_AUDIT.md), [AUDIT_HONEYPOT.md](AUDIT_HONEYPOT.md) y
-[AUDIT_AI_DEFENSE.md](AUDIT_AI_DEFENSE.md).
+[docs/SECURITY_AUDIT.md](docs/SECURITY_AUDIT.md), [docs/AUDIT_HONEYPOT.md](docs/AUDIT_HONEYPOT.md) y
+[docs/AUDIT_AI_DEFENSE.md](docs/AUDIT_AI_DEFENSE.md).
 
 ## Licencia
 
