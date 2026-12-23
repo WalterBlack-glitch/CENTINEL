@@ -3,7 +3,7 @@
 Hasta ahora los ajustes vivían en variables de entorno (`CENTINEL_PROCWATCH_ALLOW`)
 y en constantes. Esto les da un sitio donde el usuario pueda verlos y editarlos
 sin tocar código, sin añadir dependencias: `tomllib` viene en la biblioteca
-estándar desde 3.11.
+estándar desde 3.11; en 3.10 se usa `tomli` (su backport) si está instalado.
 
 Principio: **la configuración nunca tumba el programa.** Un fichero ausente,
 mal escrito o con un valor imposible produce valores por defecto más una lista
@@ -27,7 +27,10 @@ from dataclasses import dataclass, field, fields
 try:
     import tomllib
 except ModuleNotFoundError:        # Python 3.10: sin TOML en la estándar
-    tomllib = None                 # type: ignore[assignment]
+    try:                           # tomli es el mismo parser (backport) y suele
+        import tomli as tomllib    # venir instalado (p. ej. con pytest)
+    except ModuleNotFoundError:
+        tomllib = None             # type: ignore[assignment]
 
 from .core import Severity
 

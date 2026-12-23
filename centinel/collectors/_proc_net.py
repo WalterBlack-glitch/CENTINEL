@@ -36,6 +36,10 @@ def is_external_ip(ip: str) -> bool:
         a = ipaddress.ip_address(ip)
     except ValueError:
         return False
+    # /proc/net/tcp6 lista las conexiones IPv4 de sockets dual-stack como
+    # '::ffff:a.b.c.d'. En Python < 3.13 is_private no las desenvuelve y una
+    # IP de la LAN contaba como externa (falsos positivos en beacon/netwatch).
+    a = getattr(a, "ipv4_mapped", None) or a
     return not (a.is_private or a.is_loopback or a.is_link_local
                 or a.is_multicast or a.is_reserved or a.is_unspecified)
 

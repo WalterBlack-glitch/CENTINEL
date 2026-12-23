@@ -179,7 +179,7 @@ headless: exit 0 limpio / 2 con hallazgos (apto para el Programador de tareas).
 ### `recon/` — reconocimiento ofensivo (objetivos autorizados)
 
 Subpaquete autónomo con su propia TUI y almacenamiento separado. Detalle en
-[RECON.md](RECON.md).
+[docs/RECON.md](docs/RECON.md).
 
 | Módulo | Responsabilidad | Pureza |
 |--------|-----------------|--------|

@@ -54,6 +54,7 @@ class Firewall:
             addr = ipaddress.ip_address(ip)
         except ValueError:
             return "ip inválida"
+        addr = getattr(addr, "ipv4_mapped", None) or addr
         if addr.is_private:
             return "privada/LAN"
         if addr.is_loopback:
@@ -75,9 +76,14 @@ class Firewall:
         # nunca llegan a nft/iptables como string crudo. ipaddress.ip_address
         # también valida — si no es IP, devolvemos error sin tocar firewall.
         try:
-            ip = str(ipaddress.ip_address(ip))
+            addr = ipaddress.ip_address(ip)
         except (ValueError, TypeError):
             return False, "ip inválida"
+        # '::ffff:a.b.c.d' es la misma IPv4 vista por un socket dual-stack.
+        # Sin desenvolverla, una IP de la allowlist escrita así se bloqueaba
+        # y nft/iptables (solo IPv4) recibían una IPv6 que no entienden.
+        mapped = getattr(addr, "ipv4_mapped", None)
+        ip = str(mapped or addr)
         if ip in self.blocked:
             return False, "ya bloqueada"
         reason = self._protected(ip)

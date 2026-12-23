@@ -33,6 +33,7 @@ sin Windows; el PowerShell de lectura vive abajo y aparte.
 from __future__ import annotations
 
 import json
+import ntpath
 import os
 import re
 import subprocess
@@ -97,7 +98,9 @@ def parse_command(command: str) -> str:
     """
     if not command:
         return ""
-    cmd = os.path.expandvars(command.strip())
+    # ntpath: los datos son rutas de Windows aunque se analicen desde Linux
+    # (tests, CI, informes offline). ntpath entiende %VAR% y la barra \.
+    cmd = ntpath.expandvars(command.strip())
     if cmd.startswith('"'):
         fin = cmd.find('"', 1)
         return cmd[1:fin].strip() if fin > 0 else cmd[1:].strip()
@@ -155,7 +158,7 @@ def classify_autorun(
     sev = int(Severity.INFO)
 
     path_l = norm_path(e.path or parse_command(e.command))
-    base = os.path.basename(path_l)
+    base = ntpath.basename(path_l)
     confiable = bool(e.sig_valid) and _is_trusted(e.signer)
     firmable = _firmable(path_l)
     no_verificable = (e.sig_status or "").strip().lower() in _SIG_NO_VERIFICABLE \
