@@ -28,6 +28,13 @@ import math
 # Calibrados a mano sobre el comportamiento observado de las heurísticas: las
 # señales de "confirmación" (canary/honeypot) pesan mucho; el volumen (fails)
 # pesa poco por sí solo pero se combina de forma no lineal vía el sesgo.
+#
+# Estos pesos se pueden reaprender desde datos con `python -m centinel.ml.train`
+# (regresión logística pura sobre el corpus etiquetado de `ml/corpus.py`, con
+# validación cruzada). A día de hoy el entrenamiento CONFIRMA que estos pesos a
+# mano ya rinden casi óptimo (AUC ~0.99), así que no se reemplazan: el margen de
+# mejora real no está en los pesos sino en el umbral de operación — ver nota en
+# HIGH_CONFIDENCE. Para medir la calidad: `python -m centinel.ml.benchmark`.
 WEIGHTS: dict[str, float] = {
     "fails":       1.4,   # fuerza bruta (feature saturada 0..1)
     "users":       2.2,   # spraying / enumeración
@@ -42,8 +49,15 @@ WEIGHTS: dict[str, float] = {
 }
 BIAS: float = -3.2   # sesgo: sin señales, la probabilidad base es baja (~0.04).
 
-# Umbral por defecto para considerar la confianza "alta" (marca tag/enrichment).
-HIGH_CONFIDENCE = 0.80
+# Umbral de operación para considerar la confianza "alta" (marca el tag ml-high
+# y sube la severidad a HIGH). Antes era 0.80 (muy conservador). El banco de
+# pruebas (`ml/benchmark.py`) mostró que ese valor dejaba fuera casi todas las
+# detecciones: en validación cruzada, con estos pesos, a 0.80 el recall era ~0.14
+# y a 0.20 sube a ~0.62 MANTENIENDO precisión 1.0 (0 falsos positivos sobre el
+# corpus sintético). Bajado a 0.20 por decisión de producto. OJO: el corpus es
+# sintético; vigilar la tasa de falsos positivos en tráfico real y re-sintonizar
+# con `python -m centinel.ml.benchmark` si hace falta.
+HIGH_CONFIDENCE = 0.20
 
 
 def _sat(n: int, cap: int) -> float:
