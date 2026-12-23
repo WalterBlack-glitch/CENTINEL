@@ -49,6 +49,7 @@ class Config:
     watch_injection: bool = True            # inyección de DLL (injectwatch)
     watch_hashes: bool = False              # integridad en disco (hashwatch)
     watch_persistence: bool = True          # vectores de arranque (winpersist)
+    watch_exotic_persistence: bool = True   # WMI/COM/IFEO/AppInit (winexotic)
 
     # --- historial e informes
     history_keep: int = 200                 # retratos a conservar (0 = sin tope)
@@ -193,6 +194,7 @@ _SECCIONES = {
         "watch_injection": ("watch_injection", _as_bool),
         "watch_hashes": ("watch_hashes", _as_bool),
         "watch_persistence": ("watch_persistence", _as_bool),
+        "watch_exotic_persistence": ("watch_exotic_persistence", _as_bool),
     },
     "historial": {
         "keep": ("history_keep", _as_int),
@@ -299,6 +301,7 @@ allow_paths = []
 watch_injection = true     # inyección de DLL / side-loading
 watch_hashes = false       # integridad en disco de binarios del sistema
 watch_persistence = true   # Run/RunOnce, Startup, servicios y tareas programadas
+watch_exotic_persistence = true  # suscripciones WMI, COM hijacking, IFEO, AppInit_DLLs
 
 [historial]
 keep = 200                 # retratos de escaneo a conservar (0 = sin tope)
