@@ -157,6 +157,25 @@ allow_remote = true
         cfg = load_config(p)
         assert cfg.errors and "no se pudo leer" in cfg.errors[0]
 
+    def test_en_310_usa_tomli_si_no_hay_tomllib(self, monkeypatch):
+        """Python 3.10 no trae tomllib: el fichero debe leerse igual con tomli."""
+        import importlib
+        import sys
+        import types
+
+        import centinel.config as mod
+        falso = types.ModuleType("tomli")
+        falso.load = lambda f: {"deteccion": {"min_severity": "HIGH"}}
+        falso.TOMLDecodeError = ValueError
+        monkeypatch.setitem(sys.modules, "tomllib", None)   # import falla
+        monkeypatch.setitem(sys.modules, "tomli", falso)
+        try:
+            recargado = importlib.reload(mod)
+            assert recargado.tomllib is falso
+        finally:
+            monkeypatch.undo()
+            importlib.reload(mod)
+
     def test_sin_tomllib_avisa_claro(self, tmp_path, monkeypatch):
         import centinel.config as mod
         monkeypatch.setattr(mod, "tomllib", None)
@@ -257,17 +276,21 @@ class TestAllowPaths:
         assert cfg.allow_paths == () and cfg.errors
 
     def test_el_entorno_se_suma_al_fichero(self, monkeypatch):
-        monkeypatch.setenv("CENTINEL_PROCWATCH_ALLOW", os.pathsep.join(
-            ["C:/DesdeEnv"]))
-        cfg = from_mapping({"deteccion": {"allow_paths": ["C:/DesdeToml"]}})
+        # Rutas del SO anfitrión: en Linux os.pathsep es ":" y "C:/x" se
+        # partiría en dos; el test medía eso por accidente, no la fusión.
+        env, toml = (("C:/DesdeEnv", "C:/DesdeToml") if os.name == "nt"
+                     else ("/opt/DesdeEnv", "/opt/DesdeToml"))
+        monkeypatch.setenv("CENTINEL_PROCWATCH_ALLOW", os.pathsep.join([env]))
+        cfg = from_mapping({"deteccion": {"allow_paths": [toml]}})
         assert len(cfg.allow_paths) == 2
         bajas = [p.lower() for p in cfg.allow_paths]
         assert any("desdeenv" in p for p in bajas)
         assert any("desdetoml" in p for p in bajas)
 
     def test_no_duplica_si_coinciden(self, monkeypatch):
-        monkeypatch.setenv("CENTINEL_PROCWATCH_ALLOW", "C:/Tools")
-        cfg = from_mapping({"deteccion": {"allow_paths": ["C:/Tools"]}})
+        ruta = "C:/Tools" if os.name == "nt" else "/opt/Tools"
+        monkeypatch.setenv("CENTINEL_PROCWATCH_ALLOW", ruta)
+        cfg = from_mapping({"deteccion": {"allow_paths": [ruta]}})
         assert len(cfg.allow_paths) == 1
 
     def test_sin_fichero_el_entorno_sigue_valiendo(self, monkeypatch):

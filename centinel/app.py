@@ -437,9 +437,9 @@ def main() -> None:
     p.add_argument("--no-drop", action="store_true",
                    help="no soltar privilegios (no recomendado)")
     p.add_argument("--web-token", default=None,
-                   help="token Bearer obligatorio para el dashboard. Si "
-                        "expones --web-host fuera de loopback y no lo pasas, "
-                        "se autogenera y se imprime al arranque.")
+                   help="token Bearer del dashboard (siempre obligatorio, "
+                        "también en 127.0.0.1). Si no lo pasas, se autogenera "
+                        "y se imprime el enlace con el token al arrancar.")
     p.add_argument("--alert-webhook", default=None,
                    help="URL a la que postear (JSON) cada alerta HIGH/CRITICAL. "
                         "Slack/Discord/Telegram/cualquier receptor que acepte "
