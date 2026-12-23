@@ -31,9 +31,10 @@ def test_invariante_actor_limpio_benigno():
 
 
 def test_invariante_confirmacion_sola_dispara_alta():
+    # Confianza alta FIJA (0.8), no atada al umbral de operación.
     m = train(X, Y, **_KW)
-    assert m.predict({"honeypot": 1.0}) >= HIGH_CONFIDENCE
-    assert m.predict({"canary": 1.0}) >= HIGH_CONFIDENCE
+    assert m.predict({"honeypot": 1.0}) >= 0.8
+    assert m.predict({"canary": 1.0}) >= 0.8
 
 
 def test_invariante_monotonia_fuerza_bruta():

@@ -36,9 +36,12 @@ from centinel.ml.scoring import HIGH_CONFIDENCE, WEIGHTS
 FEATURES: list[str] = list(WEIGHTS.keys())
 
 # Pisos/techos que garantizan los invariantes de seguridad tras entrenar.
-# sigmoid(bias + w) >= 0.8  <=>  bias + w >= ln(0.8/0.2) = 1.3863
+# Tocar un canary/honeypot es malicioso CONFIRMADO: debe dar confianza alta por
+# sí solo, FIJA (0.8), independiente del umbral de operación HIGH_CONFIDENCE (que
+# es política de producto y puede bajar). sigmoid(bias+w) >= 0.8 <=> bias+w >= 1.3863
 _CONF_SIGNALS = ("canary", "honeypot")
-_LOGIT_HIGH = math.log(HIGH_CONFIDENCE / (1.0 - HIGH_CONFIDENCE))
+_CONF_HIGH = 0.8
+_LOGIT_HIGH = math.log(_CONF_HIGH / (1.0 - _CONF_HIGH))
 # sigmoid(bias) < 0.1  <=>  bias < ln(0.1/0.9) = -2.1972. Dejamos un margen
 # (-2.3 -> conf del actor limpio ~0.091) para quedar ESTRICTAMENTE por debajo.
 _BIAS_CEIL = -2.3

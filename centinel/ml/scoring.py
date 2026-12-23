@@ -49,15 +49,15 @@ WEIGHTS: dict[str, float] = {
 }
 BIAS: float = -3.2   # sesgo: sin señales, la probabilidad base es baja (~0.04).
 
-# Umbral por defecto para considerar la confianza "alta" (marca tag/enrichment).
-# Es CONSERVADOR a propósito: el motor sube la severidad a HIGH solo cuando el
-# modelo está muy seguro, para no inflar falsos positivos. El banco de pruebas
-# (`ml/benchmark.py`) muestra que es bastante más alto de lo que los datos
-# sostienen: en validación cruzada, a ~0.15 el modelo pilla ~90% con 0 falsos
-# positivos (corpus sintético). Bajarlo aumentaría la cobertura del tag
-# `ml-high` a costa de más escalados; es una decisión de producto, no se cambia
-# aquí por defecto.
-HIGH_CONFIDENCE = 0.80
+# Umbral de operación para considerar la confianza "alta" (marca el tag ml-high
+# y sube la severidad a HIGH). Antes era 0.80 (muy conservador). El banco de
+# pruebas (`ml/benchmark.py`) mostró que ese valor dejaba fuera casi todas las
+# detecciones: en validación cruzada, con estos pesos, a 0.80 el recall era ~0.14
+# y a 0.20 sube a ~0.62 MANTENIENDO precisión 1.0 (0 falsos positivos sobre el
+# corpus sintético). Bajado a 0.20 por decisión de producto. OJO: el corpus es
+# sintético; vigilar la tasa de falsos positivos en tráfico real y re-sintonizar
+# con `python -m centinel.ml.benchmark` si hace falta.
+HIGH_CONFIDENCE = 0.20
 
 
 def _sat(n: int, cap: int) -> float:
