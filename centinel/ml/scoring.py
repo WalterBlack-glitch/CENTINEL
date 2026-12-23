@@ -28,6 +28,13 @@ import math
 # Calibrados a mano sobre el comportamiento observado de las heurísticas: las
 # señales de "confirmación" (canary/honeypot) pesan mucho; el volumen (fails)
 # pesa poco por sí solo pero se combina de forma no lineal vía el sesgo.
+#
+# Estos pesos se pueden reaprender desde datos con `python -m centinel.ml.train`
+# (regresión logística pura sobre el corpus etiquetado de `ml/corpus.py`, con
+# validación cruzada). A día de hoy el entrenamiento CONFIRMA que estos pesos a
+# mano ya rinden casi óptimo (AUC ~0.99), así que no se reemplazan: el margen de
+# mejora real no está en los pesos sino en el umbral de operación — ver nota en
+# HIGH_CONFIDENCE. Para medir la calidad: `python -m centinel.ml.benchmark`.
 WEIGHTS: dict[str, float] = {
     "fails":       1.4,   # fuerza bruta (feature saturada 0..1)
     "users":       2.2,   # spraying / enumeración
@@ -43,6 +50,13 @@ WEIGHTS: dict[str, float] = {
 BIAS: float = -3.2   # sesgo: sin señales, la probabilidad base es baja (~0.04).
 
 # Umbral por defecto para considerar la confianza "alta" (marca tag/enrichment).
+# Es CONSERVADOR a propósito: el motor sube la severidad a HIGH solo cuando el
+# modelo está muy seguro, para no inflar falsos positivos. El banco de pruebas
+# (`ml/benchmark.py`) muestra que es bastante más alto de lo que los datos
+# sostienen: en validación cruzada, a ~0.15 el modelo pilla ~90% con 0 falsos
+# positivos (corpus sintético). Bajarlo aumentaría la cobertura del tag
+# `ml-high` a costa de más escalados; es una decisión de producto, no se cambia
+# aquí por defecto.
 HIGH_CONFIDENCE = 0.80
 
 
